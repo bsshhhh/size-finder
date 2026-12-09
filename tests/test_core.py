@@ -32,7 +32,7 @@ class FakeClient:
     def __init__(self):
         self.calls = []
 
-    def get_json(self, url):
+    def get_json(self, url, delay=None):
         self.calls.append(url)
         if "plp/goods" in url:
             if "hmacId=x" in url:
@@ -59,7 +59,7 @@ class Tests(unittest.TestCase):
 
     def test_real_musinsa_response(self):
         import json, pathlib
-        body = json.loads((pathlib.Path(__file__).parent / "fixtures/musinsa_actual_size.json").read_text())
+        body = json.loads((pathlib.Path(__file__).parent / "fixtures/musinsa_actual_size.json").read_text(encoding="utf-8"))
         t = musinsa.parse_actual_size(body)
         self.assertEqual(list(t), ["1SIZE", "2SIZE"])
         self.assertEqual(t["2SIZE"]["엉덩이단면"], 37.5)
@@ -99,7 +99,7 @@ class Tests(unittest.TestCase):
         import urllib.error
 
         class Blocked(FakeClient):
-            def get_json(self, url):
+            def get_json(self, url, delay=None):
                 if "actual-size" in url:
                     self.calls.append(url)
                     raise urllib.error.HTTPError(url, 403, "Forbidden", {}, None)

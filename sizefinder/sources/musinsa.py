@@ -9,10 +9,12 @@ NAME = "무신사"
 CATEGORIES = {"pants": "003"}  # 바지
 LIST_URL = "https://api.musinsa.com/api2/dp/v2/plp/goods"  # v1은 빈 목록을 준다 (2026-12 확인)
 SIZE_URL = "https://goods-detail.musinsa.com/api2/goods/{no}/actual-size"
+# 실측 API는 짧은 간격으로 7~8번 요청하면 차단된다 (2026-12-09 확인). 천천히 요청한다.
+SIZE_DELAY = 3.0
 
 
 def search(client, keyword: str = "", category: str = "pants", gender: str = "A", page: int = 1, size: int = 60,
-           next_url: str | None = None):
+           next_url: str | None = None, **_):
     """(상품 목록, 다음 페이지 주소)를 돌려준다.
     2페이지부터는 무신사가 응답에 넣어 주는 nextPageUrl을 그대로 따라간다."""
     if next_url:
@@ -58,9 +60,10 @@ def parse_list(data) -> list[dict]:
     return out
 
 
-def actual_size(client, product_id: str) -> dict:
-    """실측표가 없는 상품(일부 브랜드)은 data가 null이라 빈 dict를 돌려준다."""
-    return parse_actual_size(client.get_json(SIZE_URL.format(no=product_id)))
+def actual_size(client, product_id: str, use_ai: bool = True):
+    """(실측표, 방법). 실측표가 없는 상품(일부 브랜드)은 data가 null이라 빈 dict를 돌려준다."""
+    table = parse_actual_size(client.get_json(SIZE_URL.format(no=product_id), delay=SIZE_DELAY))
+    return table, ("chart" if table else "none")
 
 
 def parse_actual_size(data) -> dict:

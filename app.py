@@ -48,7 +48,8 @@ class Handler(BaseHTTPRequestHandler):
             for ev in find(client, cache, conds, keyword=get("keyword"), sources=sources,
                            gender=get("gender", "A"), max_products=min(int(get("max", "60")), 300),
                            tolerance=float(get("tol", "0") or 0),
-                           include_sold_out=get("soldout") == "1"):
+                           include_sold_out=get("soldout") == "1",
+                           use_ai=get("ai", "1") == "1", max_ai_reads=min(int(get("maxai", "20")), 100)):
                 self.wfile.write(f"data: {json.dumps(ev, ensure_ascii=False)}\n\n".encode())
                 self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError):
