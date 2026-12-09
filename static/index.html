@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>실측사이즈로 바지 찾기</title>
+<style>
+  :root { --fg:#1a1a1a; --muted:#6b6b6b; --line:#e4e4e4; --accent:#2f5bea; --bg:#fafafa; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: -apple-system, "Apple SD Gothic Neo", "Pretendard", "Malgun Gothic", sans-serif; color:var(--fg); background:var(--bg); }
+  main { max-width: 1100px; margin: 0 auto; padding: 32px 20px 64px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .sub { color: var(--muted); font-size: 14px; margin: 0 0 24px; }
+  form { background:#fff; border:1px solid var(--line); border-radius:12px; padding:20px; display:grid; gap:18px; }
+  .row { display:flex; flex-wrap:wrap; gap:12px; align-items:end; }
+  label { font-size:13px; color:var(--muted); display:grid; gap:4px; }
+  input, select { font:inherit; padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:#fff; }
+  input[type=number] { width: 80px; }
+  .measures { display:grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap:10px 16px; }
+  .m { display:flex; align-items:center; gap:6px; font-size:14px; }
+  .m span.name { width: 76px; }
+  button { font:inherit; padding:10px 18px; border-radius:8px; border:0; background:var(--accent); color:#fff; cursor:pointer; }
+  button.secondary { background:#fff; color:var(--fg); border:1px solid var(--line); }
+  #status { font-size:14px; color:var(--muted); margin:20px 0 12px; min-height: 20px; }
+  #results { display:grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap:16px; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:12px; overflow:hidden; display:flex; flex-direction:column; }
+  .card img { width:100%; aspect-ratio: 1/1.15; object-fit: cover; background:#eee; }
+  .card .body { padding:12px; display:grid; gap:6px; font-size:14px; }
+  .brand { font-weight:600; }
+  .name a { color:inherit; text-decoration:none; }
+  .name a:hover { text-decoration:underline; }
+  .src { font-size:12px; color:var(--muted); }
+  .size { border-top:1px solid var(--line); padding-top:6px; font-size:13px; }
+  .size b { color: var(--accent); }
+  .size .vals { color: var(--muted); }
+  .errors { font-size:12px; color:#b3261e; margin-top:12px; white-space:pre-wrap; }
+</style>
+</head>
+<body>
+<main>
+  <h1>실측사이즈로 바지 찾기</h1>
+  <p class="sub">원하는 치수 범위(cm, 단면 기준)를 넣으면 조건을 모두 만족하는 사이즈가 있는 상품만 보여줘요. 비워둔 칸은 조건에서 빠져요.</p>
+  <form id="f">
+    <div class="row">
+      <label>검색어 (비우면 바지 카테고리 인기순)<input id="keyword" placeholder="예: 와이드 데님" style="width:240px"></label>
+      <label>성별<select id="gender"><option value="A">전체</option><option value="M">남성</option><option value="F">여성</option></select></label>
+      <label>확인할 상품 수<input id="max" type="number" value="60" min="10" max="300" step="10"></label>
+      <label>허용 오차(cm)<input id="tol" type="number" value="0" min="0" max="5" step="0.5"></label>
+      <label>쇼핑몰
+        <span class="row" style="gap:10px">
+          <span><input type="checkbox" name="src" value="musinsa" checked> 무신사</span>
+          <span title="준비 중"><input type="checkbox" name="src" value="29cm" disabled> 29CM</span>
+          <span title="준비 중"><input type="checkbox" name="src" value="wconcept" disabled> W컨셉</span>
+        </span>
+      </label>
+      <label><span><input type="checkbox" id="soldout"> 품절 포함</span></label>
+    </div>
+    <div class="measures" id="measures"></div>
+    <div class="row">
+      <button type="submit" id="go">찾기</button>
+      <button type="button" class="secondary" id="stop" disabled>멈추기</button>
+    </div>
+  </form>
+  <div id="status"></div>
+  <div id="results"></div>
+  <div class="errors" id="errors"></div>
+</main>
+<script>
+const MEASURES = ["총장","허리단면","엉덩이단면","허벅지단면","밑위","밑단단면"];
+const $ = id => document.getElementById(id);
+const saved = JSON.parse(localStorage.getItem("sf-conds") || "{}");
+$("measures").innerHTML = MEASURES.map(m => `
+  <div class="m"><span class="name">${m}</span>
+    <input type="number" step="0.5" data-m="${m}" data-k="min" placeholder="최소" value="${saved[m]?.min ?? ""}"> ~
+    <input type="number" step="0.5" data-m="${m}" data-k="max" placeholder="최대" value="${saved[m]?.max ?? ""}">
+  </div>`).join("");
+
+let es = null;
+function stop(msg) {
+  if (es) { es.close(); es = null; }
+  $("go").disabled = false; $("stop").disabled = true;
+  if (msg) $("status").textContent = msg;
+}
+$("stop").onclick = () => stop($("status").textContent + " (멈춤)");
+
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+$("f").onsubmit = e => {
+  e.preventDefault();
+  const conds = {};
+  document.querySelectorAll("[data-m]").forEach(i => {
+    if (i.value !== "") (conds[i.dataset.m] ??= {})[i.dataset.k] = Number(i.value);
+  });
+  localStorage.setItem("sf-conds", JSON.stringify(conds));
+  if (!Object.keys(conds).length) { $("status").textContent = "치수 조건을 하나 이상 넣어주세요."; return; }
+  const sources = [...document.querySelectorAll("input[name=src]:checked")].map(i => i.value);
+  const qs = new URLSearchParams({ keyword: $("keyword").value, gender: $("gender").value, max: $("max").value,
+    tol: $("tol").value, soldout: $("soldout").checked ? "1" : "0", sources: sources.join(","), conds: JSON.stringify(conds) });
+  $("results").innerHTML = ""; $("errors").textContent = "";
+  $("go").disabled = true; $("stop").disabled = false;
+  let checked = 0, matched = 0, noSize = 0;
+  $("status").textContent = "상품 목록을 가져오는 중…";
+  es = new EventSource("/api/search?" + qs);
+  es.onmessage = ev => {
+    const d = JSON.parse(ev.data);
+    if (d.type === "progress") { checked = d.checked; if (d.hasSize === false) noSize++; }
+    if (d.type === "error") $("errors").textContent += d.message + "\n";
+    if (d.type === "match") { matched++; addCard(d); }
+    if (d.type === "done") return stop(`${checked}개 확인, ${matched}개 일치` + (noSize ? ` (실측표 없는 상품 ${noSize}개)` : ""));
+    $("status").textContent = `${checked}개 확인 중, ${matched}개 일치…`;
+  };
+  es.onerror = () => stop(`${checked}개 확인 후 연결이 끊겼어요.`);
+};
+
+function addCard({ product: p, sizes }) {
+  const el = document.createElement("div");
+  el.className = "card";
+  el.innerHTML = `
+    <a href="${esc(p.url)}" target="_blank" rel="noopener"><img src="${esc(p.image)}" alt="" loading="lazy"></a>
+    <div class="body">
+      <div class="src">${esc(p.sourceName)}${p.soldOut ? " · 품절" : ""}</div>
+      <div class="brand">${esc(p.brand)}</div>
+      <div class="name"><a href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.name)}</a></div>
+      ${p.price ? `<div>${Number(p.price).toLocaleString()}원</div>` : ""}
+      ${sizes.map(s => `<div class="size"><b>${esc(s.size)}</b>
+        <span class="vals">${Object.entries(s.measures).map(([k,v]) => `${esc(k)} ${v}`).join(" · ")}</span></div>`).join("")}
+    </div>`;
+  $("results").appendChild(el);
+}
+</script>
+</body>
+</html>
