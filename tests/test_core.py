@@ -10,6 +10,9 @@ LIST = {"data": {"list": [
     {"goodsNo": 1, "goodsName": "와이드 데님", "brandName": "A", "price": 59000, "thumbnail": "t1", "goodsLinkUrl": "https://www.musinsa.com/products/1", "isSoldOut": False},
     {"goodsNo": 2, "goodsName": "슬림 슬랙스", "brandName": "B", "price": 39000, "thumbnail": "t2", "goodsLinkUrl": "https://www.musinsa.com/products/2", "isSoldOut": False},
     {"goodsNo": 3, "goodsName": "품절 바지", "brandName": "C", "price": 10000, "thumbnail": "t3", "isSoldOut": True},
+], "pagination": {"hasNext": True, "nextPageUrl": "https://api.musinsa.com/api2/dp/v2/plp/goods?page=2&hmacId=x"}}}
+PAGE2 = {"data": {"list": [
+    {"goodsNo": 4, "goodsName": "2페이지 바지", "brandName": "D", "price": 20000, "thumbnail": "t4", "isSoldOut": False},
 ], "pagination": {"hasNext": False}}}
 
 SIZES = {
@@ -21,6 +24,7 @@ SIZES = {
         {"name": "30", "items": [{"name": "총장", "value": 95}, {"name": "허리 단면", "value": 39}, {"name": "허벅지", "value": 28}]},
     ]}},
     "3": {"data": None},
+    "4": {"meta": {"result": "SUCCESS"}, "data": None},
 }
 
 
@@ -31,7 +35,9 @@ class FakeClient:
     def get_json(self, url):
         self.calls.append(url)
         if "plp/goods" in url:
-            return LIST if "page=1" in url else {"data": {"list": []}}
+            if "hmacId=x" in url:
+                return PAGE2
+            return LIST if "page=" not in url or "page=1" in url else {"data": {"list": []}}
         for no, body in SIZES.items():
             if f"/goods/{no}/actual-size" in url:
                 return body
@@ -50,6 +56,15 @@ class Tests(unittest.TestCase):
         self.assertEqual(t["M"]["총장"], 102.0)
         self.assertEqual(musinsa.parse_actual_size(SIZES["3"]), {})
         self.assertEqual(musinsa.parse_actual_size(None), {})
+
+    def test_real_musinsa_response(self):
+        import json, pathlib
+        body = json.loads((pathlib.Path(__file__).parent / "fixtures/musinsa_actual_size.json").read_text())
+        t = musinsa.parse_actual_size(body)
+        self.assertEqual(list(t), ["1SIZE", "2SIZE"])
+        self.assertEqual(t["2SIZE"]["엉덩이단면"], 37.5)
+        conds = parse_conditions({"총장": {"min": 103}, "허벅지단면": {"min": 24, "max": 26}})
+        self.assertEqual([h["size"] for h in match_product(t, conds)], ["2SIZE"])
 
     def test_match(self):
         conds = parse_conditions({"총장": {"min": 101, "max": 104}, "허리단면": {"min": "", "max": 41}, "밑위": {}})
@@ -76,6 +91,24 @@ class Tests(unittest.TestCase):
         list(find(client2, cache, conds, max_products=10))
         self.assertFalse(any("actual-size" in u for u in client2.calls))
         self.assertEqual(events[-1]["type"], "done")
+        # 2페이지는 응답의 nextPageUrl을 그대로 따라간다
+        self.assertTrue(any("hmacId=x" in u for u in client.calls))
+        self.assertTrue(any("/goods/4/actual-size" in u for u in client.calls))
+
+    def test_blocked_stops(self):
+        import urllib.error
+
+        class Blocked(FakeClient):
+            def get_json(self, url):
+                if "actual-size" in url:
+                    self.calls.append(url)
+                    raise urllib.error.HTTPError(url, 403, "Forbidden", {}, None)
+                return super().get_json(url)
+
+        c = Blocked()
+        events = list(find(c, Cache(":memory:"), parse_conditions({"총장": {"min": 1}}), max_products=10))
+        self.assertEqual(sum("actual-size" in u for u in c.calls), 1)
+        self.assertIn("HTTP 403", [e for e in events if e["type"] == "error"][0]["message"])
 
 
 if __name__ == "__main__":

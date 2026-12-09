@@ -7,17 +7,17 @@ import urllib.parse
 
 NAME = "무신사"
 CATEGORIES = {"pants": "003"}  # 바지
-LIST_URLS = [
-    "https://api.musinsa.com/api2/dp/v2/plp/goods",
-    "https://api.musinsa.com/api2/dp/v1/plp/goods",
-]
-SIZE_URLS = [
-    "https://goods-detail.musinsa.com/api2/goods/{no}/actual-size",
-    "https://goods-detail.musinsa.com/api2/goods/{no}/v2/actual-size",
-]
+LIST_URL = "https://api.musinsa.com/api2/dp/v2/plp/goods"  # v1은 빈 목록을 준다 (2026-12 확인)
+SIZE_URL = "https://goods-detail.musinsa.com/api2/goods/{no}/actual-size"
 
 
-def search(client, keyword: str = "", category: str = "pants", gender: str = "A", page: int = 1, size: int = 60):
+def search(client, keyword: str = "", category: str = "pants", gender: str = "A", page: int = 1, size: int = 60,
+           next_url: str | None = None):
+    """(상품 목록, 다음 페이지 주소)를 돌려준다.
+    2페이지부터는 무신사가 응답에 넣어 주는 nextPageUrl을 그대로 따라간다."""
+    if next_url:
+        data = client.get_json(next_url)
+        return parse_list(data), next_page_url(data)
     params = {
         "gf": gender,
         "sortCode": "POPULAR",
@@ -29,13 +29,13 @@ def search(client, keyword: str = "", category: str = "pants", gender: str = "A"
         params["keyword"] = keyword
     if category in CATEGORIES:
         params["category"] = CATEGORIES[category]
-    qs = urllib.parse.urlencode(params)
-    for base in LIST_URLS:
-        data = client.get_json(f"{base}?{qs}")
-        items = parse_list(data)
-        if items:
-            return items
-    return []
+    data = client.get_json(f"{LIST_URL}?{urllib.parse.urlencode(params)}")
+    return parse_list(data), next_page_url(data)
+
+
+def next_page_url(data) -> str | None:
+    pag = ((data or {}).get("data") or {}).get("pagination") or {}
+    return pag.get("nextPageUrl") if pag.get("hasNext") else None
 
 
 def parse_list(data) -> list[dict]:
@@ -59,11 +59,8 @@ def parse_list(data) -> list[dict]:
 
 
 def actual_size(client, product_id: str) -> dict:
-    for tmpl in SIZE_URLS:
-        table = parse_actual_size(client.get_json(tmpl.format(no=product_id)))
-        if table:
-            return table
-    return {}
+    """실측표가 없는 상품(일부 브랜드)은 data가 null이라 빈 dict를 돌려준다."""
+    return parse_actual_size(client.get_json(SIZE_URL.format(no=product_id)))
 
 
 def parse_actual_size(data) -> dict:
